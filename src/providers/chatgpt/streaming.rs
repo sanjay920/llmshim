@@ -1,36 +1,11 @@
-use super::{auth::auth_error, transform_response, translator};
-use crate::{
-    error::{Result, ShimError},
-    provider::Provider,
-};
+use super::auth::auth_error;
+use super::wire::{stream_error, terminal};
+use crate::error::{Result, ShimError};
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, mem::size_of, pin::Pin};
 
 type NativeStream = Pin<Box<dyn Stream<Item = Result<Value>> + Send>>;
-
-fn stream_error(message: &str) -> ShimError {
-    ShimError::Stream(format!("ChatGPT: {message}"))
-}
-
-fn terminal(event: &Value) -> Result<bool> {
-    let kind = event["type"].as_str().unwrap_or("");
-    match kind {
-        "error" | "response.failed" => Err(auth_error(502, "upstream response failed")),
-        "response.completed" | "response.incomplete" => {
-            let expected = if kind == "response.completed" {
-                "completed"
-            } else {
-                "incomplete"
-            };
-            if event["response"]["status"] != expected || !event["response"]["error"].is_null() {
-                return Err(stream_error("invalid terminal response"));
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
 
 fn native_stream(response: reqwest::Response) -> NativeStream {
     // This parser handles multiline SSE, CRLF, comments, and UTF-8 split across
@@ -387,34 +362,6 @@ fn timeout_error() -> ShimError {
         body: "upstream response body timed out".into(),
         retry_after: None,
     }
-}
-
-pub(crate) fn transform_chunk(model: &str, chunk: &str) -> Result<Option<String>> {
-    if chunk.trim().is_empty() || chunk.trim() == "[DONE]" {
-        return Ok(None);
-    }
-    let event: Value = match crate::json_bounds::parse_str(chunk, crate::json_bounds::Limits::SSE) {
-        Ok(value) => value,
-        Err(crate::json_bounds::ParseError::Malformed(_)) => {
-            return Err(stream_error("invalid SSE JSON"))
-        }
-        Err(crate::json_bounds::ParseError::Complexity) => {
-            return Err(stream_error("upstream JSON exceeds complexity limit"))
-        }
-    };
-    if terminal(&event)? {
-        let mut response = event["response"].clone();
-        if !response["output"].is_array() {
-            response["output"] = json!([]);
-        }
-        let completion = transform_response(model, response)?;
-        return Ok(Some(json!({
-            "id": completion["id"], "object": "chat.completion.chunk", "model": completion["model"],
-            "choices": [{"index": 0, "delta": {}, "finish_reason": completion["choices"][0]["finish_reason"]}],
-            "usage": completion["usage"]
-        }).to_string()));
-    }
-    translator().transform_stream_chunk(&format!("chatgpt/{model}"), chunk)
 }
 
 #[cfg(test)]

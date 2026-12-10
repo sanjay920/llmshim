@@ -618,8 +618,8 @@ impl Plan {
         {
             return Err(vec!["tool selection does not match the request".into()]);
         }
-        let mut map = ToolCallMap::default();
-        let scope = uuid::Uuid::new_v4().to_string();
+        let mut map = ToolCallMap::with_ids(target.ids.clone());
+        let scope = target.ids.next_uuid().to_string();
         let mut result = Vec::new();
         for (index, call) in calls.iter().enumerate() {
             let name = call["name"]
@@ -864,6 +864,7 @@ pub fn chunks(response: Value) -> Vec<Result<String>> {
     vec![Ok(chunk.to_string())]
 }
 
+#[cfg(feature = "transport")]
 /// Fold already-normalized `chat.completion.chunk` strings — a native stream
 /// or the one chunk [`chunks`] frames — back into a `chat.completion`. Reasoning
 /// fragments assemble through [`crate::reasoning::ReasoningAccumulator`];

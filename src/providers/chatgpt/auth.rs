@@ -15,13 +15,7 @@ const AUTH_BASE: &str = "https://auth.openai.com";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-pub(super) fn auth_error(status: u16, message: &str) -> ShimError {
-    ShimError::ProviderError {
-        status,
-        body: format!("ChatGPT: {message}"),
-        retry_after: None,
-    }
-}
+pub(super) use super::wire::auth_error;
 
 /// Login status without disclosing tokens or contacting the network.
 #[derive(Debug, PartialEq, Eq)]

@@ -160,12 +160,17 @@ impl StreamNormalizer {
         } else if self.target.provider == "chatgpt"
             && self.target.wire == WireFormat::OpenAiResponses
         {
-            crate::providers::chatgpt::parse_stream_chunk(&self.target.model, &data)
-                .and_then(|chunk| crate::reasoning::capture_stream(&self.target, &native, chunk))?
+            crate::providers::chatgpt::parse_stream_chunk(
+                &self.target.model,
+                &data,
+                self.target.ids.clone(),
+            )
+            .and_then(|chunk| crate::reasoning::capture_stream(&self.target, &native, chunk))?
         } else {
             match self.target.wire {
                 WireFormat::AnthropicMessages => {
                     crate::providers::anthropic::Anthropic::new(String::new())
+                        .with_ids(self.target.ids.clone())
                         .transform_stream_chunk(
                             self.conversion_model
                                 .as_deref()
@@ -175,16 +180,20 @@ impl StreamNormalizer {
                 }
                 WireFormat::GoogleGenerateContent => {
                     crate::providers::gemini::Gemini::new(String::new())
+                        .with_ids(self.target.ids.clone())
                         .transform_stream_chunk(&self.target.model, &data)?
                 }
                 WireFormat::OpenAiResponses if self.target.provider == "xai" => {
                     crate::providers::xai::Xai::new(String::new())
+                        .with_ids(self.target.ids.clone())
                         .transform_stream_chunk(&self.target.model, &data)?
                 }
                 WireFormat::OpenAiResponses => crate::providers::openai::OpenAi::new(String::new())
+                    .with_ids(self.target.ids.clone())
                     .transform_stream_chunk(&self.target.model, &data)?,
                 WireFormat::OpenAiChat if self.target.provider == "openrouter" => {
                     crate::providers::openrouter::OpenRouter::new(String::new())
+                        .with_ids(self.target.ids.clone())
                         .transform_stream_chunk(&self.target.model, &data)?
                 }
                 WireFormat::OpenAiChat => crate::providers::openai_compat::OpenAiCompatible::new(
@@ -192,6 +201,7 @@ impl StreamNormalizer {
                     "",
                     None,
                 )
+                .with_ids(self.target.ids.clone())
                 .transform_stream_chunk(&self.target.model, &data)?,
             }
         };

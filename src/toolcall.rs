@@ -18,8 +18,8 @@ use std::{
 };
 
 const PREFIX: &str = "call_ls_";
-fn mint() -> String {
-    format!("{PREFIX}{}", uuid::Uuid::new_v4().simple())
+fn mint(ids: &dyn crate::ids::IdSource) -> String {
+    format!("{PREFIX}{}", ids.next_uuid().simple())
 }
 pub(crate) fn invalid(message: &str) -> ShimError {
     ShimError::ProviderError {
@@ -66,13 +66,27 @@ impl WireToolId {
 pub struct ToolCallMap {
     by_internal: BTreeMap<String, Vec<WireToolId>>,
     by_wire: BTreeMap<String, String>,
+    /// Where `register` takes new ids from; `None` is [`crate::ids::default_ids`].
+    ids: Option<crate::ids::SharedIds>,
 }
 impl ToolCallMap {
+    /// An empty map whose `register` mints ids from `ids`.
+    pub fn with_ids(ids: crate::ids::SharedIds) -> Self {
+        Self {
+            ids: Some(ids),
+            ..Self::default()
+        }
+    }
     pub fn register(&mut self, binding: WireToolId) -> Result<String> {
         if let Some(id) = self.by_wire.get(&binding.key()) {
             return Ok(id.clone());
         }
-        let id = mint();
+        let id = mint(
+            self.ids
+                .clone()
+                .unwrap_or_else(crate::ids::default_ids)
+                .as_ref(),
+        );
         self.insert(&id, vec![binding])?;
         Ok(id)
     }
@@ -203,7 +217,7 @@ pub(crate) fn capture_response_with_budget(
 ) -> Result<()> {
     // Upstreams may reuse response/call ids across completed turns. Only a
     // locally owned response scope can make their wire identities unambiguous.
-    let scope = uuid::Uuid::new_v4().to_string();
+    let scope = target.ids.next_uuid().to_string();
     let Some(choices) = response.get_mut("choices").and_then(Value::as_array_mut) else {
         return Ok(());
     };
@@ -286,7 +300,7 @@ pub(crate) fn capture_response_with_budget(
         if calls.len() != sources.len() {
             return Err(upstream("call projection lost its wire identity"));
         }
-        let mut map = ToolCallMap::default();
+        let mut map = ToolCallMap::with_ids(target.ids.clone());
         let mut wire_ids = BTreeSet::new();
         for (call, mut binding) in calls.iter_mut().zip(sources) {
             if call
@@ -479,9 +493,9 @@ pub(crate) fn prepare_request(request: &Value, target: &ReplayTarget) -> Result<
         return Ok(request);
     };
     let current_turn = messages.iter().rposition(|m| m["role"] == "user");
-    let mut map = ToolCallMap::default();
+    let mut map = ToolCallMap::with_ids(target.ids.clone());
     let mut calls_by_logical = BTreeMap::new();
-    let scope = uuid::Uuid::new_v4().to_string();
+    let scope = target.ids.next_uuid().to_string();
     let mut call_order = 0usize;
     for (message_index, message) in messages.iter_mut().enumerate() {
         if message["role"] == "assistant" {

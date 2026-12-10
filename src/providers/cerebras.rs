@@ -28,6 +28,13 @@ impl Cerebras {
         self.inner.base_url = base_url;
         self
     }
+
+    /// Take tool-call scopes, minted ids and received times from `ids`: with one source, equal input gives equal
+    /// request bytes and response values (see [`crate::ids`]).
+    pub fn with_ids(mut self, ids: crate::ids::SharedIds) -> Self {
+        self.inner = self.inner.with_ids(ids);
+        self
+    }
 }
 
 impl Provider for Cerebras {

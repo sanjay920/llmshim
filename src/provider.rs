@@ -79,6 +79,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// Override request authorization and stream framing without changing the semantic wire.
+    #[cfg(feature = "transport")]
     fn transport(&self) -> Option<std::sync::Arc<dyn crate::transport::RequestTransport>> {
         None
     }

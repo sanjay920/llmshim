@@ -1,11 +1,19 @@
 //! ChatGPT subscription provider. Address models explicitly as `chatgpt/<model>`.
+#[cfg(feature = "transport")]
 mod audio;
+#[cfg(feature = "transport")]
 mod auth;
+#[cfg(feature = "transport")]
 mod storage;
+#[cfg(feature = "transport")]
 mod streaming;
+#[cfg(feature = "transport")]
 mod tokens;
+mod wire;
 
+#[cfg(feature = "transport")]
 pub use auth::{ChatGptAuth, DeviceCode, LoginStatus};
+#[cfg(feature = "transport")]
 pub(crate) use streaming::collect_response_with_terminal;
 
 pub(crate) fn transform_collected_response(
@@ -14,22 +22,24 @@ pub(crate) fn transform_collected_response(
     response: Value,
 ) -> Result<Value> {
     let native = response.clone();
-    let mut transformed = transform_response(model, response)?;
+    let mut transformed = transform_response(model, response, target.ids.clone())?;
     crate::derived_response::capture_unary(target, &native, &mut transformed)?;
     Ok(transformed)
 }
-pub(crate) use streaming::transform_chunk as parse_stream_chunk;
+pub(crate) use wire::transform_chunk as parse_stream_chunk;
 
-use crate::{
-    error::Result,
-    provider::{Provider, ProviderRequest},
-    providers::openai::OpenAi,
-};
-use auth::auth_error;
+#[cfg(feature = "transport")]
+use crate::provider::ProviderRequest;
+use crate::{error::Result, provider::Provider, providers::openai::OpenAi};
 use serde_json::{json, Value};
+#[cfg(feature = "transport")]
 use std::{future::Future, pin::Pin};
+#[cfg(feature = "transport")]
 use tokens::Tokens;
+#[cfg(feature = "transport")]
+use wire::auth_error;
 
+#[cfg(feature = "transport")]
 pub struct ChatGpt {
     pub auth: ChatGptAuth,
     pub base_url: String,
@@ -37,10 +47,12 @@ pub struct ChatGpt {
     user_agent: String,
 }
 
+#[cfg(feature = "transport")]
 fn env_value(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
+#[cfg(feature = "transport")]
 fn validate_model(model: &str) -> Result<()> {
     if crate::models::CHATGPT_MODELS
         .iter()
@@ -55,16 +67,19 @@ fn validate_model(model: &str) -> Result<()> {
     }
 }
 
-pub(super) fn translator() -> OpenAi {
-    OpenAi::new(String::new())
+/// The OpenAI Responses translator the ChatGPT wire is built on, taking its ids and time from `ids`.
+pub(super) fn translator(ids: crate::ids::SharedIds) -> OpenAi {
+    OpenAi::new(String::new()).with_ids(ids)
 }
 
+#[cfg(feature = "transport")]
 impl Default for ChatGpt {
     fn default() -> Self {
         Self::new(ChatGptAuth::from_env())
     }
 }
 
+#[cfg(feature = "transport")]
 impl ChatGpt {
     pub fn new(auth: ChatGptAuth) -> Self {
         let originator = env_value("CHATGPT_ORIGINATOR").unwrap_or_else(|| "codex_cli_rs".into());
@@ -126,12 +141,8 @@ impl ChatGpt {
             crate::reasoning::WireFormat::OpenAiResponses,
         )
         .bind_account(&self.base_url, tokens.account_id.as_deref());
-        let mut req = translator().transform_request_for_target_with_budget(
-            model,
-            &input,
-            &target,
-            &mut schema_budget,
-        )?;
+        let mut req = translator(crate::ids::default_ids())
+            .transform_request_for_target_with_budget(model, &input, &target, &mut schema_budget)?;
         let body = req.body.as_object_mut().unwrap();
         if let Some(ext) = request.get("x-chatgpt").and_then(Value::as_object) {
             body.extend(ext.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -217,6 +228,7 @@ impl ChatGpt {
     }
 }
 
+#[cfg(feature = "transport")]
 impl Provider for ChatGpt {
     fn name(&self) -> &str {
         "chatgpt"
@@ -315,13 +327,13 @@ impl Provider for ChatGpt {
 
     fn transform_response(&self, model: &str, response: Value) -> Result<Value> {
         let native = response.clone();
-        let mut result = transform_response(model, response)?;
+        let mut result = transform_response(model, response, crate::ids::default_ids())?;
         crate::derived_response::capture_unary(&self.replay_target(model), &native, &mut result)?;
         Ok(result)
     }
 
     fn transform_stream_chunk(&self, model: &str, chunk: &str) -> Result<Option<String>> {
-        let result = streaming::transform_chunk(model, chunk)?;
+        let result = wire::transform_chunk(model, chunk, crate::ids::default_ids())?;
         let Ok(native) = serde_json::from_str(chunk) else {
             return Ok(result);
         };
@@ -329,8 +341,12 @@ impl Provider for ChatGpt {
     }
 }
 
-pub(super) fn transform_response(model: &str, response: Value) -> Result<Value> {
-    let mut result = translator().transform_response(model, response.clone())?;
+pub(super) fn transform_response(
+    model: &str,
+    response: Value,
+    ids: crate::ids::SharedIds,
+) -> Result<Value> {
+    let mut result = translator(ids).transform_response(model, response.clone())?;
     // ChatGPT and API-key OpenAI share bare model names. Preserve the route so
     // proxy/gateway responses and fallback attribution cannot select OpenAI.
     result["model"] = json!(format!("chatgpt/{model}"));

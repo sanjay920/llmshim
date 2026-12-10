@@ -106,6 +106,9 @@ pub struct ReplayTarget {
     /// The admission identity of the provider that will be sent the request, when it differs
     /// from `provider` (the kind): see `Provider::instance` (design note 0032).
     pub instance: Option<String>,
+    /// Ids and time for everything built from this target: tool-call scopes, minted call ids and the time a
+    /// reasoning block was received. The default is [`crate::ids::default_ids`].
+    pub ids: crate::ids::SharedIds,
 }
 
 impl ReplayTarget {
@@ -124,7 +127,14 @@ impl ReplayTarget {
             wire,
             account: None,
             instance: None,
+            ids: crate::ids::default_ids(),
         }
+    }
+
+    /// Take ids and time from `ids` instead of the default.
+    pub fn with_ids(mut self, ids: crate::ids::SharedIds) -> Self {
+        self.ids = ids;
+        self
     }
 
     /// Accounting never infers a model from an unmapped deployment label.
@@ -158,7 +168,7 @@ impl ReplayTarget {
             model: self.model.clone(),
             family: self.family,
             wire: self.wire,
-            received_at: Utc::now(),
+            received_at: self.ids.now(),
             account: self.account.clone(),
         }
     }

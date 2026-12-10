@@ -1,6 +1,6 @@
 [package]
 name = "llmshim-catalog"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 description = "Offline-first model metadata with verified defaults, models.dev, and local overrides"
 license = "MIT OR Apache-2.0"
@@ -10,17 +10,23 @@ keywords = ["llm", "models", "catalog", "ai"]
 categories = ["api-bindings", "data-structures"]
 include = ["src/**", "data/**", "tests/**", "README.md", "LICENSE-*"]
 
+[features]
+default = ["transport"]
+# Network refresh, the on-disk cache and the home-directory defaults. Off, the catalog is the vendored snapshot plus
+# local policy the caller names, and it builds for hosts with no sockets, clock or file system.
+transport = ["dep:dirs", "dep:reqwest", "dep:tokio", "dep:tempfile", "dep:fs2", "chrono/clock"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 toml = "0.8"
-dirs = "6"
 thiserror = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tokio = { version = "1", features = ["rt", "sync", "fs"] }
-tempfile = "3"
-fs2 = "0.4"
+dirs = { version = "6", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+tokio = { version = "1", features = ["rt", "sync", "fs"], optional = true }
+tempfile = { version = "3", optional = true }
+fs2 = { version = "0.4", optional = true }
 sha2 = "0.10"
 
 [dev-dependencies]

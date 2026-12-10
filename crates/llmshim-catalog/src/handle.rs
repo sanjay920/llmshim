@@ -28,8 +28,10 @@ pub(crate) struct Inner {
     /// A refresh's rows, staged rather than merged. Supersedes the cache file
     /// they were written to, which holds the same body.
     pub(crate) remote: RwLock<Option<Vec<crate::ModelInfo>>>,
+    #[cfg(feature = "transport")]
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     pub(crate) provider_layers: RwLock<BTreeMap<String, (Value, DateTime<Utc>)>>,
+    #[cfg(feature = "transport")]
     pub(crate) last_refresh: RwLock<Option<DateTime<Utc>>>,
 }
 
@@ -56,8 +58,10 @@ impl CatalogHandle {
             snapshot: RwLock::new(None),
             fold_lock: std::sync::Mutex::new(()),
             remote: RwLock::new(None),
+            #[cfg(feature = "transport")]
             refresh_lock: tokio::sync::Mutex::new(()),
             provider_layers: RwLock::new(BTreeMap::new()),
+            #[cfg(feature = "transport")]
             last_refresh: RwLock::new(None),
         })))
     }
@@ -90,6 +94,7 @@ impl CatalogHandle {
     }
 
     /// The handle's shared state, for the refresh paths that stage into it.
+    #[cfg(feature = "transport")]
     pub(crate) fn inner(&self) -> &Inner {
         &self.0
     }
@@ -112,6 +117,7 @@ impl CatalogHandle {
 
     /// Forget the built snapshot so the next read picks up a newly staged layer.
     /// The caller holds [`fold_guard`](Self::fold_guard).
+    #[cfg(feature = "transport")]
     pub(crate) fn forget_snapshot(&self) {
         *self
             .0

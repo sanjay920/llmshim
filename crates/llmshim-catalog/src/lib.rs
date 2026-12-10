@@ -10,6 +10,7 @@ mod import_budget;
 mod merge;
 mod parse;
 mod reasoning_option;
+#[cfg(feature = "transport")]
 mod refresh;
 mod types;
 mod variant;
@@ -19,6 +20,7 @@ pub use capabilities::{ModelCapabilities, Support};
 use chrono::{DateTime, Utc};
 pub use handle::CatalogHandle;
 pub use reasoning_option::{EffortLevel, ReasoningOption};
+#[cfg(feature = "transport")]
 pub use refresh::RefreshOutcome;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +74,7 @@ pub enum CatalogError {
     Json(#[from] serde_json::Error),
     #[error("catalog TOML: {0}")]
     Toml(#[from] toml::de::Error),
+    #[cfg(feature = "transport")]
     #[error("catalog HTTP: {0}")]
     Http(#[from] reqwest::Error),
     #[error("invalid catalog: {0}")]

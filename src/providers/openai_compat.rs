@@ -31,6 +31,7 @@ pub struct OpenAiCompatible {
     pub base_url: String,
     pub api_key: Option<String>,
     wire: WireFormat,
+    ids: crate::ids::SharedIds,
 }
 
 impl OpenAiCompatible {
@@ -44,7 +45,15 @@ impl OpenAiCompatible {
             base_url: base_url.into(),
             api_key,
             wire: WireFormat::OpenAiChat,
+            ids: crate::ids::default_ids(),
         }
+    }
+
+    /// Take tool-call scopes, minted ids and received times from `ids`: with one source, equal input gives equal
+    /// request bytes and response values (see [`crate::ids`]).
+    pub fn with_ids(mut self, ids: crate::ids::SharedIds) -> Self {
+        self.ids = ids;
+        self
     }
 
     /// Select the wire this server is spoken to on: `OpenAiChat` (the
@@ -79,6 +88,7 @@ impl OpenAiCompatible {
     /// namespace are this server's.
     fn responses_adapter(&self) -> OpenAi {
         OpenAi::new(self.api_key.clone().unwrap_or_default())
+            .with_ids(self.ids.clone())
             .with_base_url(self.base_url.trim_end_matches('/').to_string())
     }
 
@@ -190,6 +200,7 @@ impl Provider for OpenAiCompatible {
 
     fn replay_target(&self, model: &str) -> ReplayTarget {
         ReplayTarget::new(self.name(), model, self.wire)
+            .with_ids(self.ids.clone())
             .bind_account(&self.base_url, self.api_key.as_deref())
     }
 

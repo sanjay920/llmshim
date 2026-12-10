@@ -18,11 +18,11 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub fn new(model: &str) -> Self {
+    pub fn new(model: &str, ids: &dyn crate::ids::IdSource) -> Self {
         Self {
             blocks: BTreeMap::new(),
             model: model.into(),
-            request_id: format!("bedrock-{}", uuid::Uuid::new_v4()),
+            request_id: format!("bedrock-{}", ids.next_uuid()),
             redacted: BTreeMap::new(),
             redacted_bytes: 0,
             started: false,

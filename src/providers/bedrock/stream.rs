@@ -10,14 +10,21 @@ const MAX_FRAME: usize = 32 * 1024 * 1024;
 pub struct EventStreamDecoder {
     buffer: BytesMut,
     projection: Projection,
+    ids: crate::ids::SharedIds,
     failed: bool,
 }
 
 impl EventStreamDecoder {
     pub fn new(model: &str) -> Self {
+        Self::with_ids(model, crate::ids::default_ids())
+    }
+
+    /// Like [`Self::new`], with the request id taken from `ids`.
+    pub fn with_ids(model: &str, ids: crate::ids::SharedIds) -> Self {
         Self {
             buffer: BytesMut::new(),
-            projection: Projection::new(model),
+            projection: Projection::new(model, ids.as_ref()),
+            ids,
             failed: false,
         }
     }
@@ -45,7 +52,7 @@ impl EventStreamDecoder {
         if error.is_some() {
             self.failed = true;
             self.buffer.clear();
-            self.projection = Projection::new("");
+            self.projection = Projection::new("", self.ids.as_ref());
         }
         (events, error)
     }

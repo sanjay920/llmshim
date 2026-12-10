@@ -3,11 +3,13 @@
 //! the network and nothing here holds a snapshot.
 use crate::{Catalog, CatalogError, CATALOG_URL};
 use chrono::{DateTime, Utc};
+#[cfg(feature = "transport")]
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "transport")]
+use std::io::Write;
 use std::{
-    io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -25,6 +27,22 @@ pub struct CatalogOptions {
     pub url: String,
 }
 
+#[cfg(not(feature = "transport"))]
+impl Default for CatalogOptions {
+    /// No home directory to ask, so no cache or override files: the vendored snapshot alone.
+    fn default() -> Self {
+        Self {
+            cache_file: None,
+            global_overrides: None,
+            project_overrides: None,
+            offline: true,
+            ttl: Duration::from_secs(24 * 60 * 60),
+            url: CATALOG_URL.into(),
+        }
+    }
+}
+
+#[cfg(feature = "transport")]
 impl Default for CatalogOptions {
     fn default() -> Self {
         let home = dirs::home_dir();
@@ -121,6 +139,7 @@ impl Catalog {
     }
 }
 
+#[cfg(feature = "transport")]
 fn atomic_write(path: &Path, data: &[u8]) -> Result<(), CatalogError> {
     let parent = path
         .parent()
@@ -132,6 +151,7 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<(), CatalogError> {
     Ok(())
 }
 
+#[cfg(feature = "transport")]
 pub(crate) fn save_cache(
     path: &Path,
     data: &str,

@@ -123,7 +123,7 @@ pub(crate) fn key_for(
 /// address, because the key was minted for that custom host and the default host was never
 /// meant to see it.
 pub(crate) fn stored_base_url(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(raw).ok()?;
+    let url = url::Url::parse(raw).ok()?;
     let plain = matches!(url.scheme(), "http" | "https")
         && url.host().is_some()
         && url.username().is_empty()

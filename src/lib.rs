@@ -1,5 +1,11 @@
+// Without the `transport` feature the network layer is gone, and the crate-private helpers that only it called
+// (usage folding, embeddings admission, credential parsing) have no caller left.
+#![cfg_attr(not(feature = "transport"), allow(dead_code))]
+
+#[cfg(feature = "transport")]
 pub mod breaker;
 pub mod cache;
+#[cfg(feature = "transport")]
 pub mod client;
 pub mod schema;
 pub mod shim;
@@ -9,17 +15,23 @@ pub mod audio;
 pub mod config;
 pub mod cost;
 pub mod credentials;
+#[cfg(feature = "transport")]
 mod default_secret_file;
 pub mod deployment;
 mod derived_response;
 pub mod embeddings;
+#[cfg(feature = "transport")]
 pub mod env;
 pub mod error;
+#[cfg(feature = "transport")]
 pub mod fallback;
+pub mod ids;
 pub mod images;
 mod json_bounds;
+#[cfg(feature = "transport")]
 pub mod log;
 pub mod models;
+#[cfg(feature = "transport")]
 pub mod policy;
 pub mod provider;
 pub mod providers;
@@ -27,11 +39,14 @@ pub mod reasoning;
 #[cfg(feature = "redis-coordination")]
 mod redis_operation;
 mod responses_tools;
+#[cfg(feature = "transport")]
 pub mod router;
+#[cfg(feature = "transport")]
 mod sse;
 mod stream_retention;
 pub mod streaming;
 pub mod toolcall;
+#[cfg(feature = "transport")]
 pub mod transport;
 pub mod usage;
 pub mod vision;
@@ -42,22 +57,34 @@ pub mod proxy;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 
+#[cfg(feature = "transport")]
 use client::ShimClient;
+#[cfg(feature = "transport")]
 use error::Result;
+#[cfg(feature = "transport")]
 pub use fallback::{completion_with_fallback, completion_with_fallback_and_policy, FallbackConfig};
+#[cfg(feature = "transport")]
 use log::{LogEntry, Logger, RequestTimer};
+#[cfg(feature = "transport")]
 use policy::DispatchPolicyContext;
+#[cfg(feature = "transport")]
 use router::Router;
+#[cfg(feature = "transport")]
 use serde_json::Value;
 
+#[cfg(feature = "transport")]
 use futures::Stream;
+#[cfg(feature = "transport")]
 use std::pin::Pin;
+#[cfg(feature = "transport")]
 use std::sync::LazyLock;
 
+#[cfg(feature = "transport")]
 /// Shared HTTP client — reuses connection pool across all requests.
 /// Shared HTTP client with connection pooling.
 pub static SHARED_CLIENT: LazyLock<ShimClient> = LazyLock::new(ShimClient::new);
 
+#[cfg(feature = "transport")]
 /// Pre-establish TCP+TLS connections to all configured provider endpoints.
 /// Call once after creating the Router to eliminate cold-start latency on first request.
 pub async fn warmup(router: &Router) {
@@ -77,11 +104,13 @@ pub async fn warmup(router: &Router) {
     }
 }
 
+#[cfg(feature = "transport")]
 /// Top-level entry point. Resolves the provider from the model string and fires the request.
 pub async fn completion(router: &Router, request: &Value) -> Result<Value> {
     completion_with_logger(router, request, None).await
 }
 
+#[cfg(feature = "transport")]
 pub async fn completion_with_policy(
     router: &Router,
     request: &Value,
@@ -90,6 +119,7 @@ pub async fn completion_with_policy(
     completion_with_logger_and_policy(router, request, None, policy_context).await
 }
 
+#[cfg(feature = "transport")]
 /// Completion with optional logging.
 pub async fn completion_with_logger(
     router: &Router,
@@ -99,6 +129,7 @@ pub async fn completion_with_logger(
     completion_inner(router, request, logger, None).await
 }
 
+#[cfg(feature = "transport")]
 pub async fn completion_with_logger_and_policy(
     router: &Router,
     request: &Value,
@@ -108,6 +139,7 @@ pub async fn completion_with_logger_and_policy(
     completion_inner(router, request, logger, Some(policy_context)).await
 }
 
+#[cfg(feature = "transport")]
 async fn completion_inner(
     router: &Router,
     request: &Value,
@@ -164,6 +196,7 @@ async fn completion_inner(
     }
 }
 
+#[cfg(feature = "transport")]
 /// Embedding entry point. Resolves the model id, refuses before dispatch when
 /// the provider has no embeddings API or the catalog does not mark the model as
 /// an embedding model, and returns one vector per input text in input order.
@@ -178,6 +211,7 @@ pub async fn embeddings(
     embeddings_with_client(router, request, &bound_client(router)?).await
 }
 
+#[cfg(feature = "transport")]
 /// Embedding dispatch through an embedder's scoped transport, with the same model and batch
 /// admission.
 pub async fn embeddings_with_client(
@@ -192,6 +226,7 @@ pub async fn embeddings_with_client(
     embeddings::parse(provider.instance(), &model, request.input.len(), response)
 }
 
+#[cfg(feature = "transport")]
 /// An admitted embeddings call (note 0035): `payload` is the OpenAI-shaped body with the caller's
 /// `model`, and the answer is the provider-normalized body (`data`, `usage`) that
 /// [`embeddings::parse`] reads. The attempt goes through the same policy as a completion.
@@ -212,6 +247,7 @@ pub(crate) async fn embeddings_value_with_policy(
         .await
 }
 
+#[cfg(feature = "transport")]
 /// An admitted image generation (note 0036): `payload` is the OpenAI-shaped body with the caller's
 /// `model`. The answer is carried through the dispatcher as a JSON value (`images[]` with base64
 /// bytes, media type and revised prompt, and the stamped `usage`) and rendered by the route.
@@ -249,6 +285,7 @@ pub(crate) async fn images_value_with_policy(
     Ok(serde_json::json!({"images": images, "usage": usage}))
 }
 
+#[cfg(feature = "transport")]
 /// An admitted speech synthesis (note 0037): `payload` is the OpenAI-shaped body with the caller's
 /// `model`. The audio is carried through the dispatcher as base64 beside its media type and the
 /// character count and price, and decoded by the route.
@@ -275,6 +312,7 @@ pub(crate) async fn speech_value_with_policy(
     }))
 }
 
+#[cfg(feature = "transport")]
 /// Streaming entry point. Returns an SSE stream of OpenAI-format chunks.
 pub async fn stream(
     router: &Router,
@@ -283,6 +321,7 @@ pub async fn stream(
     stream_inner(router, request, None).await
 }
 
+#[cfg(feature = "transport")]
 pub async fn stream_with_policy(
     router: &Router,
     request: &Value,
@@ -291,6 +330,7 @@ pub async fn stream_with_policy(
     stream_inner(router, request, Some(policy_context)).await
 }
 
+#[cfg(feature = "transport")]
 /// Streaming with usage logging. Exactly one `LogEntry` is written per stream:
 /// a success entry when the upstream terminal chunk carries a usage object, or
 /// one error entry if the stream fails first. A stream that ends without a
@@ -303,6 +343,7 @@ pub async fn stream_with_logger(
     stream_with_logger_inner(router, request, logger, None).await
 }
 
+#[cfg(feature = "transport")]
 pub async fn stream_with_logger_and_policy(
     router: &Router,
     request: &Value,
@@ -312,6 +353,7 @@ pub async fn stream_with_logger_and_policy(
     stream_with_logger_inner(router, request, logger, Some(policy_context)).await
 }
 
+#[cfg(feature = "transport")]
 async fn stream_with_logger_inner(
     router: &Router,
     request: &Value,
@@ -326,6 +368,7 @@ async fn stream_with_logger_inner(
     Ok(logger.wrap_stream(&provider, &model, timer, upstream))
 }
 
+#[cfg(feature = "transport")]
 async fn stream_inner(
     router: &Router,
     request: &Value,
@@ -335,6 +378,7 @@ async fn stream_inner(
     Ok(stream)
 }
 
+#[cfg(feature = "transport")]
 /// Resolve the dispatch target and open the upstream stream. Returns the
 /// provider name and requested model string alongside the stream so a logger
 /// can attribute it without resolving twice.
@@ -373,6 +417,7 @@ async fn stream_resolved(
     Ok((provider_name, model_str.to_string(), stream))
 }
 
+#[cfg(feature = "transport")]
 /// A client reporting to this router's breaker. Ambient routers share the pool
 /// by clone; scoped routers build a fallible transport without host proxies.
 pub(crate) fn bound_client(router: &Router) -> Result<ShimClient> {
@@ -393,6 +438,7 @@ pub(crate) fn bound_client(router: &Router) -> Result<ShimClient> {
     Ok(client.with_breaker(router.breaker().clone()))
 }
 
+#[cfg(feature = "transport")]
 /// Generate images through the router's configured provider and aliases.
 pub async fn images(router: &Router, request: &Value) -> Result<images::ImageResponse> {
     let request = router.expand_route(request)?;
@@ -406,6 +452,7 @@ pub async fn images(router: &Router, request: &Value) -> Result<images::ImageRes
         .await
 }
 
+#[cfg(feature = "transport")]
 /// Generate speech through the router's configured provider and aliases.
 pub async fn speech(router: &Router, request: &Value) -> Result<audio::SpeechResponse> {
     let request = router.expand_route(request)?;
@@ -419,6 +466,7 @@ pub async fn speech(router: &Router, request: &Value) -> Result<audio::SpeechRes
         .await
 }
 
+#[cfg(feature = "transport")]
 /// The transcription models of every provider configured on this router,
 /// ordered by provider key and then by each provider's own list. Each `id`
 /// carries the key the provider is registered under, so it routes back to it.
@@ -447,6 +495,7 @@ pub fn transcription_models(router: &Router) -> Vec<audio::TranscriptionModelInf
         .collect()
 }
 
+#[cfg(feature = "transport")]
 /// Transcribe caller-owned audio through the router's configured provider and aliases.
 pub async fn transcription(
     router: &Router,
@@ -458,6 +507,7 @@ pub async fn transcription(
         .await
 }
 
+#[cfg(feature = "transport")]
 #[cfg(test)]
 mod bound_client_tests {
     use super::*;

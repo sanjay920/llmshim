@@ -65,7 +65,7 @@ jobs:
       matrix:
         include:
           - { name: default, args: '' }
-          - { name: no default features, args: '--no-default-features' }
+          - { name: no default features, args: '--no-default-features --features transport' }
           - { name: proxy, args: '--features proxy' }
           - { name: gateway, args: '--features gateway' }
           - { name: gateway-redis, args: '--features gateway-redis' }
@@ -81,6 +81,26 @@ jobs:
           ARGS: ${{ matrix.args }}
         # $ARGS is split into words on purpose.
         run: cargo clippy --locked --workspace --all-targets $ARGS -- -D warnings
+
+  # The network layer is a feature (`transport`, on by default). Without it the crate keeps the pure request and response
+  # transforms and builds for hosts that have no sockets, threads, clock or file system, such as WebAssembly.
+  no-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - name: Builds for wasm32 without the network layer
+        run: cargo check --locked --target wasm32-unknown-unknown --no-default-features
+      - name: Clippy without the network layer
+        run: cargo clippy --locked -p llmshim -p llmshim-catalog --no-default-features --lib -- -D warnings
+      - name: Transforms take every id and time from the supplied source
+        # Without the network layer a provider with no source stops at its first draw, so this fails if any site
+        # still reads the system.
+        run: cargo test --locked -p llmshim --no-default-features --test unit_id_source
 
   test:
     name: tests (${{ matrix.name }})

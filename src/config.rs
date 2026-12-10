@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(feature = "transport")]
 use std::io::{Read, Write};
+#[cfg(feature = "transport")]
 use std::path::PathBuf;
 
 /// The full config file structure.
@@ -86,6 +88,7 @@ fn default_port() -> u16 {
     3000
 }
 
+#[cfg(feature = "transport")]
 /// Get the config directory path (~/.llmshim/).
 pub fn config_dir() -> PathBuf {
     dirs::home_dir()
@@ -93,11 +96,13 @@ pub fn config_dir() -> PathBuf {
         .join(".llmshim")
 }
 
+#[cfg(feature = "transport")]
 /// Get the config file path (~/.llmshim/config.toml).
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+#[cfg(feature = "transport")]
 /// Load config from ~/.llmshim/config.toml. Returns default if file doesn't exist.
 pub fn load() -> Config {
     let configuration_directory = config_dir();
@@ -138,6 +143,7 @@ pub fn load() -> Config {
     }
 }
 
+#[cfg(feature = "transport")]
 fn toml_error_location(contents: &str, error_offset: usize) -> String {
     let mut line_number = 1;
     let mut column_number = 1;
@@ -155,6 +161,7 @@ fn toml_error_location(contents: &str, error_offset: usize) -> String {
     format!("line {line_number}, column {column_number}")
 }
 
+#[cfg(feature = "transport")]
 /// Save config to ~/.llmshim/config.toml. Creates the directory if needed.
 pub fn save(config: &Config) -> std::io::Result<()> {
     let configuration_directory = config_dir();
@@ -177,6 +184,7 @@ pub fn save(config: &Config) -> std::io::Result<()> {
         .map_err(|persist_error| persist_error.error)
 }
 
+#[cfg(feature = "transport")]
 #[cfg(unix)]
 fn restrict_config_directory_permissions(directory_path: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -184,6 +192,7 @@ fn restrict_config_directory_permissions(directory_path: &std::path::Path) -> st
     std::fs::set_permissions(directory_path, std::fs::Permissions::from_mode(0o700))
 }
 
+#[cfg(feature = "transport")]
 #[cfg(not(unix))]
 fn restrict_config_directory_permissions(_: &std::path::Path) -> std::io::Result<()> {
     Ok(())

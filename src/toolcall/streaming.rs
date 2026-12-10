@@ -82,9 +82,10 @@ impl ToolStream {
         target: ReplayTarget,
         budget: crate::stream_retention::RetainedBudget,
     ) -> Self {
+        let scope = target.ids.next_uuid().to_string();
         Self {
             target,
-            scope: uuid::Uuid::new_v4().to_string(),
+            scope,
             parts: BTreeMap::new(),
             gemini_last: BTreeMap::new(),
             gemini_by_id: BTreeMap::new(),
@@ -150,7 +151,7 @@ impl ToolStream {
         }
         if !self.parts.contains_key(&delta.part_id) {
             let new_part = Part {
-                id: mint(),
+                id: mint(self.target.ids.as_ref()),
                 choice: delta.choice,
                 index: delta.index,
                 name: String::new(),
@@ -754,7 +755,7 @@ impl ToolStream {
             return Ok(BTreeMap::new());
         }
         let mut result: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
-        let mut map = ToolCallMap::default();
+        let mut map = ToolCallMap::with_ids(self.target.ids.clone());
         let mut ids = BTreeSet::new();
         let mut ordered: Vec<_> = self
             .parts

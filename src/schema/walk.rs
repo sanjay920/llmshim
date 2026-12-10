@@ -46,7 +46,7 @@ pub(super) fn normalize(root: &Value, options: &Options) -> Result<Value> {
         literal_bytes: 0,
         refs: BTreeSet::new(),
     };
-    let base = reqwest::Url::parse("https://llmshim.invalid/schema").map_err(|_| ())?;
+    let base = url::Url::parse("https://llmshim.invalid/schema").map_err(|_| ())?;
     let result = state.node(root.clone(), 0, &base)?;
     validate(&result, options, 0)?;
     Ok(result)
@@ -60,7 +60,7 @@ struct Walker<'a> {
     refs: BTreeSet<String>,
 }
 impl<'a> Walker<'a> {
-    fn node(&mut self, mut value: Value, depth: usize, inherited: &reqwest::Url) -> Result<Value> {
+    fn node(&mut self, mut value: Value, depth: usize, inherited: &url::Url) -> Result<Value> {
         self.nodes += 1;
         if self.nodes > self.options.max_nodes || depth > self.options.max_depth {
             return Err(());
@@ -874,12 +874,11 @@ fn decode_fragment(fragment: &str) -> Result<String> {
 struct RefRegistry<'a> {
     resources: BTreeMap<String, &'a Value>,
     anchors: BTreeMap<String, &'a Value>,
-    contexts: BTreeMap<usize, Arc<reqwest::Url>>,
+    contexts: BTreeMap<usize, Arc<url::Url>>,
 }
 impl<'a> RefRegistry<'a> {
     fn new(root: &'a Value, options: &Options) -> Result<Self> {
-        let initial =
-            Arc::new(reqwest::Url::parse("https://llmshim.invalid/schema").map_err(|_| ())?);
+        let initial = Arc::new(url::Url::parse("https://llmshim.invalid/schema").map_err(|_| ())?);
         let mut result = Self {
             resources: BTreeMap::from([(initial.to_string(), root)]),
             anchors: BTreeMap::new(),
@@ -972,7 +971,7 @@ impl<'a> RefRegistry<'a> {
         }
         Ok(result)
     }
-    fn resolve(&self, uri: &reqwest::Url) -> Result<(Value, reqwest::Url)> {
+    fn resolve(&self, uri: &url::Url) -> Result<(Value, url::Url)> {
         let mut base = uri.clone();
         let fragment = decode_fragment(uri.fragment().unwrap_or(""))?;
         base.set_fragment(None);

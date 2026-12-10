@@ -11,6 +11,7 @@ pub struct Xai {
     /// The registered key of this entry, when it is a named instance of the kind (design note
     /// 0032); `None` reports the kind as the admission identity.
     instance: Option<String>,
+    ids: crate::ids::SharedIds,
 }
 
 impl Xai {
@@ -19,7 +20,15 @@ impl Xai {
             api_key,
             base_url: DEFAULT_BASE_URL.to_string(),
             instance: None,
+            ids: crate::ids::default_ids(),
         }
+    }
+
+    /// Take tool-call scopes, minted ids and received times from `ids`: with one source, equal input gives equal
+    /// request bytes and response values (see [`crate::ids`]).
+    pub fn with_ids(mut self, ids: crate::ids::SharedIds) -> Self {
+        self.ids = ids;
+        self
     }
 
     /// Make this entry a named instance of its kind: the admission identity (lane, limits,
@@ -243,6 +252,7 @@ impl Provider for Xai {
             model,
             crate::reasoning::WireFormat::OpenAiResponses,
         )
+        .with_ids(self.ids.clone())
         .bind_account(&self.base_url, Some(&self.api_key))
     }
 

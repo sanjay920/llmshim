@@ -13,6 +13,7 @@ pub enum ShimError {
     #[error("missing model field in request")]
     MissingModel,
 
+    #[cfg(feature = "transport")]
     #[error("HTTP error: {0}")]
     Http(#[source] reqwest::Error),
 
@@ -45,6 +46,7 @@ impl std::fmt::Debug for ShimError {
                 .field(provider)
                 .finish(),
             Self::MissingModel => formatter.write_str("MissingModel"),
+            #[cfg(feature = "transport")]
             Self::Http(_) => formatter.write_str("Http"),
             Self::Json(error) => formatter.debug_tuple("Json").field(error).finish(),
             Self::ProviderError {
@@ -63,6 +65,7 @@ impl std::fmt::Debug for ShimError {
     }
 }
 
+#[cfg(feature = "transport")]
 impl From<reqwest::Error> for ShimError {
     fn from(error: reqwest::Error) -> Self {
         Self::Http(error.without_url())
