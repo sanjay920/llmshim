@@ -6,8 +6,6 @@ use super::ReasoningOrigin;
 
 pub(super) const INBOUND_REASONING_ERROR: &str =
     "request reasoning metadata exceeds derived size limit";
-const DEFAULT_MAXIMUM_BYTES: usize = 16 * 1024 * 1024;
-const DEFAULT_MAXIMUM_RECORDS: usize = 16_384;
 const DERIVED_BLOCK_OVERHEAD_BYTES: usize = 512;
 const SOURCE_VALUE_COPIES: usize = 2;
 const DERIVED_ORIGIN_COPIES: usize = 4;
@@ -20,12 +18,6 @@ struct InboundReasoningBudget {
     used_records: usize,
     maximum_bytes: usize,
     maximum_records: usize,
-}
-
-impl Default for InboundReasoningBudget {
-    fn default() -> Self {
-        Self::new(DEFAULT_MAXIMUM_BYTES, DEFAULT_MAXIMUM_RECORDS)
-    }
 }
 
 impl InboundReasoningBudget {
@@ -184,18 +176,16 @@ fn preflight_message_with_budget(
 }
 
 pub(super) fn preflight_message(message: &Value) -> Result<()> {
-    preflight_message_with_budget(message, &mut InboundReasoningBudget::default())
+    let limits = super::limits();
+    let mut budget = InboundReasoningBudget::new(limits.max_bytes, limits.max_records);
+    preflight_message_with_budget(message, &mut budget)
 }
 
 pub(super) fn preflight_request(request: &Value) -> Result<()> {
-    let mut budget = InboundReasoningBudget::default();
-    for message in request["messages"].as_array().into_iter().flatten() {
-        preflight_message_with_budget(message, &mut budget)?;
-    }
-    Ok(())
+    let limits = super::limits();
+    preflight_request_with_limits(request, limits.max_bytes, limits.max_records)
 }
 
-#[cfg(test)]
 pub(super) fn preflight_request_with_limits(
     request: &Value,
     maximum_bytes: usize,
@@ -280,14 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn default_budget_rejects_small_shared_origin_amplification_input() {
+    fn gateway_limits_reject_small_shared_origin_amplification_input() {
         let request = json!({"messages":[legacy_message(64 * 1024, 64)]});
         assert!(request.to_string().len() < 80 * 1024);
+        let gateway = super::super::ReasoningLimits::GATEWAY;
         assert!(matches!(
-            preflight_request(&request),
+            preflight_request_with_limits(&request, gateway.max_bytes, gateway.max_records),
             Err(ShimError::ProviderError { status: 400, body, .. })
                 if body == INBOUND_REASONING_ERROR
         ));
+        // The same input is far below the library bound: the amplification is
+        // 16 MiB, and the library may hold 256 MiB.
+        let library = super::super::ReasoningLimits::LIBRARY;
+        assert!(
+            preflight_request_with_limits(&request, library.max_bytes, library.max_records).is_ok()
+        );
     }
 
     #[test]

@@ -353,6 +353,16 @@ Responses items. The shared HTTP client binds origins to the actual request
 closed; matching family+wire permits replay, with same-account binding also
 required for encrypted blocks. Never route by inspecting opaque bytes.
 
+**Reasoning size bound (`src/reasoning/limits.rs`).** The replay filter charges each reasoning block with its derived
+copies and refuses a request over the bound with `request reasoning metadata exceeds derived size limit` (status 400).
+The bound is `reasoning::ReasoningLimits { max_bytes, max_records }`. A library caller gets `LIBRARY` by default (256 MiB,
+262,144 records: about 64 MiB of real reasoning), because the caller sends its own requests, and sets its own with
+`reasoning::set_limits` (`clear_limits` removes it). `llmshim proxy` and `llmshim gateway` call
+`reasoning::use_gateway_limits()` and start with `GATEWAY` (16 MiB, 16,384 records), because their clients may not be
+trusted. `LLMSHIM_REASONING_MAX_BYTES` and `LLMSHIM_REASONING_MAX_RECORDS` (read once, a bad value is ignored) replace one
+value of the default for either mode. Order: `set_limits`, environment, default. The provider's own body limit stays the
+real ceiling.
+
 New outputs use `message.reasoning[]` and `thought_signature:{data,origin}`.
 Legacy sibling readers exist for one migration release and drop untracked data.
 Native overrides cannot bypass this filter or enable provider-side Responses
