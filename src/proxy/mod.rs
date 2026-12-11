@@ -112,6 +112,8 @@ pub(crate) fn app_with_parts(
     logical_deadlines: lifetime::LogicalRequestDeadlines,
     default_receipt_store: wire::DefaultReceiptStore,
 ) -> axum::Router {
+    // A process that serves HTTP takes requests from clients it may not trust.
+    crate::reasoning::use_gateway_limits();
     let preparation_state =
         lifetime::PreparationAdmissionState::new(state.backpressure.clone(), logical_deadlines);
     axum::Router::new()

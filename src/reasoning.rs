@@ -3,8 +3,10 @@
 mod bound_thinking;
 #[cfg(feature = "vertex")]
 pub(crate) use bound_thinking::reader_allows as bound_reader_allows;
+mod limits;
 mod normalize;
 mod request_budget;
+pub use limits::{clear_limits, limits, set_limits, use_gateway_limits, ReasoningLimits};
 pub(crate) use normalize::capture_response_with_budget;
 #[cfg(test)]
 pub(crate) use normalize::capture_stream_with_budget;

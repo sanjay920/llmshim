@@ -2625,6 +2625,8 @@ pub(crate) fn app_with_parts(
     logical_deadlines: crate::proxy::lifetime::LogicalRequestDeadlines,
     default_receipt_store: crate::proxy::wire::DefaultReceiptStore,
 ) -> axum::Router {
+    // A process that serves HTTP takes requests from clients it may not trust.
+    crate::reasoning::use_gateway_limits();
     let ingress_state = IngressAdmissionState {
         gateway: state.clone(),
         deadlines: logical_deadlines,

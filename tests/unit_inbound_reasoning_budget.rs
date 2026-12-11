@@ -33,6 +33,12 @@ fn legacy_request(model_bytes: usize, block_count: usize) -> Value {
     })
 }
 
+/// These tests pin the bound of a process that serves clients it does not trust. A library caller
+/// gets a far higher one (`tests/reasoning_limits.rs`).
+fn gateway() {
+    llmshim::reasoning::use_gateway_limits();
+}
+
 fn assert_limit(error: llmshim::error::ShimError) {
     match error {
         llmshim::error::ShimError::ProviderError { status, body, .. } => {
@@ -45,6 +51,7 @@ fn assert_limit(error: llmshim::error::ShimError) {
 
 #[test]
 fn every_synchronous_provider_route_refuses_before_transforming() {
+    gateway();
     let request = legacy_request(64 * 1024, 64);
     assert!(request.to_string().len() < 80 * 1024);
     let original = request.clone();
@@ -88,6 +95,7 @@ fn every_synchronous_provider_route_refuses_before_transforming() {
 
 #[tokio::test]
 async fn chatgpt_async_preparation_refuses_before_reading_credentials() {
+    gateway();
     let token_directory = tempfile::tempdir().unwrap();
     let provider = ChatGpt::new(ChatGptAuth::new(
         token_directory.path().join("missing.json"),
@@ -160,6 +168,7 @@ fn malformed_opaque_rows_drop_before_origin_clone_and_preserve_later_fallback() 
 
 #[test]
 fn public_filter_is_fallible_atomic_and_keeps_small_mismatch_behavior() {
+    gateway();
     let provider = OpenAi::new("key".into());
     let target = provider.replay_target("gpt-5.6-luna");
     let request = legacy_request(64 * 1024, 64);
@@ -178,6 +187,7 @@ fn public_filter_is_fallible_atomic_and_keeps_small_mismatch_behavior() {
 #[cfg(feature = "proxy")]
 #[tokio::test]
 async fn typed_chat_rejects_unary_and_stream_before_upstream_dispatch() {
+    gateway();
     use axum::body::{to_bytes, Body};
     use axum::http::{Request, StatusCode};
     use llmshim::router::Router;
