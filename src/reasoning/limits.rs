@@ -5,8 +5,10 @@
 //! size. The bound keeps that memory finite. Who may set it depends on who sends the request.
 //!
 //! * A library caller sends its own requests, so the default is high: [`ReasoningLimits::LIBRARY`].
-//! * The proxy, gateway and `serve` take requests from clients that may not be trusted, so
-//!   they start with [`ReasoningLimits::GATEWAY`] (see [`use_gateway_limits`]).
+//! * The proxy and the gateway take requests from clients that may not be trusted, so building
+//!   either HTTP application makes [`ReasoningLimits::GATEWAY`] the default
+//!   (see [`use_gateway_limits`]). A process that serves HTTP and also wants a higher bound
+//!   sets it with [`set_limits`] or the environment.
 //!
 //! The order of precedence is: [`set_limits`], then the environment
 //! (`LLMSHIM_REASONING_MAX_BYTES` and `LLMSHIM_REASONING_MAX_RECORDS`, each read once), then the
@@ -31,7 +33,7 @@ impl ReasoningLimits {
     /// A request that is about 64 MiB of real reasoning fits. This is above every provider's
     /// body limit, so the provider is the ceiling and this is only the memory guard.
     pub const LIBRARY: Self = Self::new(256 * 1024 * 1024, 262_144);
-    /// Default for the proxy, gateway and `serve`: 16 MiB and 16,384 records.
+    /// Default for a process that serves HTTP (the proxy and the gateway): 16 MiB and 16,384 records.
     pub const GATEWAY: Self = Self::new(16 * 1024 * 1024, 16_384);
 
     pub const fn new(max_bytes: usize, max_records: usize) -> Self {
@@ -64,7 +66,8 @@ pub fn clear_limits() {
 }
 
 /// Use [`ReasoningLimits::GATEWAY`] as the default, for a process that serves clients that may
-/// not be trusted. The environment and [`set_limits`] still take precedence.
+/// not be trusted. Building the proxy or gateway application calls it. The environment and
+/// [`set_limits`] still take precedence.
 pub fn use_gateway_limits() {
     GATEWAY_MODE.store(true, Ordering::Relaxed);
 }
@@ -93,7 +96,11 @@ pub fn limits() -> ReasoningLimits {
 
 /// A value that is not a whole number is ignored, and the default stays.
 fn parse(value: Option<String>) -> Option<usize> {
-    value?.trim().replace('_', "").parse().ok()
+    let parsed = value.as_ref()?.trim().replace('_', "").parse().ok();
+    if parsed.is_none() {
+        eprintln!("llmshim: ignoring a reasoning limit that is not a whole number");
+    }
+    parsed
 }
 
 #[cfg(test)]

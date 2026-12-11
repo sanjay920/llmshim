@@ -661,7 +661,6 @@ async fn cmd_proxy(options: &cli::ServerOptions) -> Result<(), String> {
         eprintln!("  Providers: {providers:?}");
         return managed_server::serve(router, logger).await;
     }
-    llmshim::reasoning::use_gateway_limits();
 
     let config = llmshim::config::load();
     let host = std::env::var("LLMSHIM_HOST").unwrap_or(config.proxy.host);
@@ -739,7 +738,6 @@ fn shutdown_signal_registered() -> impl std::future::Future<Output = ()> {
 
 #[cfg(feature = "gateway")]
 async fn cmd_gateway(options: &cli::ServerOptions) -> Result<(), String> {
-    llmshim::reasoning::use_gateway_limits();
     let router = llmshim::router::Router::from_env();
     let providers = router.provider_keys();
     if providers.is_empty() {
