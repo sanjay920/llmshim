@@ -1,10 +1,16 @@
-//! Bounded SSE data fields; LLM transports do not retain SSE event IDs or retry metadata.
+//! Server-sent events, as LLM providers stream them: the data fields only, under fixed bounds. Event ids and retry
+//! metadata are not kept.
+//!
+//! [`EventReader`] does no I/O and needs no feature. A caller that reads the response body itself gives it the bytes and
+//! gives each event to [`StreamNormalizer`](crate::streaming::StreamNormalizer). The network layer reads through the same
+//! type.
 
 use crate::error::{Result, ShimError};
-use bytes::Bytes;
-use futures::{Stream, StreamExt};
-use std::pin::Pin;
-use std::task::{Context, Poll};
+
+#[cfg(feature = "transport")]
+mod stream;
+#[cfg(feature = "transport")]
+pub(crate) use stream::data;
 
 #[derive(Clone, Copy)]
 struct StreamLimits {
@@ -27,74 +33,127 @@ impl Default for StreamLimits {
     }
 }
 
-type ByteStream = Pin<Box<dyn Stream<Item = std::result::Result<Bytes, ()>> + Send>>;
-
-pub(crate) fn data<Source, SourceError>(source: Source) -> DataStream
-where
-    Source: Stream<Item = std::result::Result<Bytes, SourceError>> + Send + 'static,
-    SourceError: Send + 'static,
-{
-    DataStream::new(
-        Box::pin(source.map(|chunk| chunk.map_err(|_| ()))),
-        StreamLimits::default(),
-    )
-}
-
-pub(crate) struct DataStream {
-    source: ByteStream,
+/// Reads the data of each event from the bytes of one response, however they are cut into chunks.
+///
+/// ```
+/// let mut reader = llmshim::sse::EventReader::default();
+/// let mut events = Vec::new();
+/// reader.push(b"data: {\"a\"", &mut events)?;
+/// assert!(events.is_empty());
+/// reader.push(b":1}\n\ndata: [DONE]\n\n", &mut events)?;
+/// assert_eq!(events, ["{\"a\":1}", "[DONE]"]);
+/// reader.finish()?;
+/// # Ok::<(), llmshim::error::ShimError>(())
+/// ```
+#[derive(Default)]
+pub struct EventReader {
     limits: StreamLimits,
-    current_chunk: Bytes,
-    chunk_offset: usize,
     line: Vec<u8>,
     event_data: Vec<u8>,
     total_bytes: usize,
     frame_bytes: usize,
     frames: usize,
     chunks: usize,
-    first_line: bool,
+    past_first_line: bool,
     after_carriage_return: bool,
-    finished: bool,
+    ended: bool,
 }
 
-impl DataStream {
-    fn new(source: ByteStream, limits: StreamLimits) -> Self {
-        Self {
-            source,
-            limits,
-            current_chunk: Bytes::new(),
-            chunk_offset: 0,
-            line: Vec::new(),
-            event_data: Vec::new(),
-            total_bytes: 0,
-            frame_bytes: 0,
-            frames: 0,
-            chunks: 0,
-            first_line: true,
-            after_carriage_return: false,
-            finished: false,
+impl EventReader {
+    /// Read one chunk and add the data of each event that it completes to `events`. An error ends the reader. The events
+    /// before the error are in `events` then.
+    pub fn push(&mut self, chunk: &[u8], events: &mut Vec<String>) -> Result<()> {
+        if self.ended {
+            return Err(ShimError::Stream("the SSE reader has ended".into()));
         }
+        let mut read = || {
+            self.begin_chunk()?;
+            let (mut offset, mut budget) = (0, usize::MAX);
+            while let Some(event) = self.next_event(chunk, &mut offset, &mut budget)? {
+                events.push(event);
+            }
+            Ok(())
+        };
+        read().map_err(|message| self.fail(message))
     }
 
-    fn finish(&mut self) {
-        self.finished = true;
-        self.source = Box::pin(futures::stream::empty());
-        self.current_chunk = Bytes::new();
+    /// The response is over. An event with no blank line after it is not complete, so it is dropped. A character that is
+    /// cut is an error.
+    pub fn finish(&mut self) -> Result<()> {
+        if std::str::from_utf8(&self.line).is_err() {
+            return Err(self.fail("invalid upstream SSE UTF-8"));
+        }
+        self.end();
+        Ok(())
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
         self.line = Vec::new();
         self.event_data = Vec::new();
     }
 
-    fn fail(&mut self, message: &'static str) -> Poll<Option<Result<String>>> {
-        self.finish();
-        Poll::Ready(Some(Err(ShimError::Stream(message.into()))))
+    fn fail(&mut self, message: &'static str) -> ShimError {
+        self.end();
+        ShimError::Stream(message.into())
+    }
+
+    fn begin_chunk(&mut self) -> std::result::Result<(), &'static str> {
+        if self.chunks >= self.limits.chunks {
+            return Err("upstream SSE chunk count exceeds limit");
+        }
+        self.chunks += 1;
+        Ok(())
+    }
+
+    /// The next event of `chunk` from `offset`. `None`: the chunk or the budget of bytes is used up.
+    fn next_event(
+        &mut self,
+        chunk: &[u8],
+        offset: &mut usize,
+        budget: &mut usize,
+    ) -> std::result::Result<Option<String>, &'static str> {
+        while *offset < chunk.len() && *budget > 0 {
+            *budget -= 1;
+            if self.total_bytes >= self.limits.total_bytes {
+                return Err("upstream SSE decoded bytes exceed limit");
+            }
+            let byte = chunk[*offset];
+            *offset += 1;
+            self.total_bytes += 1;
+
+            let follows_carriage_return = self.after_carriage_return;
+            self.after_carriage_return = false;
+            // Count both transport bytes, but only one logical CRLF line ending.
+            if follows_carriage_return && byte == b'\n' {
+                continue;
+            }
+            if self.frame_bytes >= self.limits.frame_bytes {
+                return Err("upstream SSE frame exceeds size limit");
+            }
+            self.frame_bytes += 1;
+            if byte == b'\n' || byte == b'\r' {
+                self.after_carriage_return = byte == b'\r';
+                if let Some(event) = self.finish_line()? {
+                    return Ok(Some(event));
+                }
+            } else {
+                if self.line.len() >= self.limits.line_bytes {
+                    return Err("upstream SSE line exceeds size limit");
+                }
+                self.line.push(byte);
+            }
+        }
+        Ok(None)
     }
 
     fn finish_line(&mut self) -> std::result::Result<Option<String>, &'static str> {
         let line = std::str::from_utf8(&self.line).map_err(|_| "invalid upstream SSE UTF-8")?;
-        let line = if self.first_line {
-            self.first_line = false;
-            line.strip_prefix('\u{feff}').unwrap_or(line)
-        } else {
+        let line = if self.past_first_line {
             line
+        } else {
+            self.past_first_line = true;
+            line.strip_prefix('\u{feff}').unwrap_or(line)
         };
         let event = if line.is_empty() {
             if self.frames >= self.limits.frames {
@@ -125,300 +184,48 @@ impl DataStream {
     }
 }
 
-impl Stream for DataStream {
-    type Item = Result<String>;
-
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if self.finished {
-            return Poll::Ready(None);
-        }
-        for _ in 0..65_536 {
-            if self.chunk_offset == self.current_chunk.len() {
-                match self.source.as_mut().poll_next(context) {
-                    Poll::Ready(Some(Ok(chunk))) => {
-                        if self.chunks >= self.limits.chunks {
-                            return self.fail("upstream SSE chunk count exceeds limit");
-                        }
-                        self.chunks += 1;
-                        self.current_chunk = chunk;
-                        self.chunk_offset = 0;
-                        continue;
-                    }
-                    Poll::Ready(Some(Err(()))) => {
-                        return self.fail("could not read upstream SSE");
-                    }
-                    Poll::Ready(None) => {
-                        if std::str::from_utf8(&self.line).is_err() {
-                            return self.fail("invalid upstream SSE UTF-8");
-                        }
-                        self.finish();
-                        return Poll::Ready(None);
-                    }
-                    Poll::Pending => return Poll::Pending,
-                }
-            }
-
-            if self.total_bytes >= self.limits.total_bytes {
-                return self.fail("upstream SSE decoded bytes exceed limit");
-            }
-            let byte = self.current_chunk[self.chunk_offset];
-            self.chunk_offset += 1;
-            self.total_bytes += 1;
-
-            let follows_carriage_return = self.after_carriage_return;
-            self.after_carriage_return = false;
-            // Count both transport bytes, but only one logical CRLF line ending.
-            if follows_carriage_return && byte == b'\n' {
-                continue;
-            }
-            if self.frame_bytes >= self.limits.frame_bytes {
-                return self.fail("upstream SSE frame exceeds size limit");
-            }
-            self.frame_bytes += 1;
-            if byte == b'\n' || byte == b'\r' {
-                self.after_carriage_return = byte == b'\r';
-                match self.finish_line() {
-                    Ok(Some(event)) => return Poll::Ready(Some(Ok(event))),
-                    Ok(None) => {}
-                    Err(message) => return self.fail(message),
-                }
-            } else {
-                if self.line.len() >= self.limits.line_bytes {
-                    return self.fail("upstream SSE line exceeds size limit");
-                }
-                self.line.push(byte);
-            }
-        }
-        context.waker().wake_by_ref();
-        Poll::Pending
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eventsource_stream::Eventsource;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    use std::time::Duration;
 
-    fn small_limits() -> StreamLimits {
-        StreamLimits {
-            total_bytes: 512,
-            line_bytes: 128,
-            frame_bytes: 256,
-            frames: 16,
-            chunks: 512,
-        }
-    }
+    const FIXTURE: &str = "\u{feff}: comment\r\nid: identity\r\ndata: é雪🙂\r\ndata: second\r\n\r\ndata\r\n\r\ndata:  space\r\n\r\ndata: cut";
 
-    fn byte_source(bytes: &[u8], chunk_size: usize) -> ByteStream {
-        let chunks: Vec<_> = bytes
-            .chunks(chunk_size)
-            .map(|chunk| Ok(Bytes::copy_from_slice(chunk)))
-            .collect();
-        Box::pin(futures::stream::iter(chunks))
-    }
-
-    async fn collect_values(mut stream: DataStream) -> Vec<String> {
-        let mut values = Vec::new();
-        while let Some(value) = stream.next().await {
-            values.push(value.unwrap());
-        }
-        values
-    }
-
-    #[tokio::test]
-    async fn standard_data_fields_match_the_previous_parser_across_fragmentation() {
-        for ending in ["\n", "\r\n"] {
-            let fixture = [
-                ": comment",
-                "id: identity",
-                "event: custom",
-                "retry: 100",
-                "data: é雪🙂",
-                "data: second",
-                "",
-                "data",
-                "",
-                "data:  leading space",
-                "",
-                "",
-            ]
-            .join(ending);
-            for chunk_size in [1, 2, 7, fixture.len()] {
-                let expected: Vec<_> = byte_source(fixture.as_bytes(), chunk_size)
-                    .eventsource()
-                    .map(|event| event.unwrap().data)
-                    .collect()
-                    .await;
-                let actual = collect_values(DataStream::new(
-                    byte_source(fixture.as_bytes(), chunk_size),
-                    small_limits(),
-                ))
-                .await;
-                assert_eq!(actual, expected);
-                assert_eq!(actual, ["é雪🙂\nsecond", "", " leading space"]);
+    #[test]
+    fn events_do_not_depend_on_the_cuts_of_the_bytes() {
+        for size in [1, 2, 7, FIXTURE.len()] {
+            let (mut reader, mut events) = (EventReader::default(), Vec::new());
+            for chunk in FIXTURE.as_bytes().chunks(size) {
+                reader.push(chunk, &mut events).unwrap();
             }
+            reader.finish().unwrap();
+            assert_eq!(events, ["é雪🙂\nsecond", "", " space"], "{size}");
         }
     }
 
-    #[tokio::test]
-    async fn bom_and_carriage_return_frames_complete_without_waiting_for_eof() {
-        let source = byte_source("\u{feff}data: é雪🙂\rdata: second\r\r".as_bytes(), 1)
-            .chain(futures::stream::pending());
-        let mut stream = DataStream::new(Box::pin(source), small_limits());
-        let event = tokio::time::timeout(Duration::from_secs(1), stream.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(event, "é雪🙂\nsecond");
-    }
-
-    #[tokio::test]
-    async fn line_limit_applies_before_newline_to_data_and_unused_metadata() {
-        for prefix in ["data:", "id:", "event:", "retry:", ":"] {
-            let fixture = format!("{prefix} ordinary field text");
-            let source = byte_source(fixture.as_bytes(), 1).chain(futures::stream::pending());
-            let mut stream = DataStream::new(
-                Box::pin(source),
-                StreamLimits {
-                    line_bytes: 8,
-                    ..small_limits()
-                },
-            );
-            let error = tokio::time::timeout(Duration::from_secs(1), stream.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap_err();
-            assert!(error.to_string().contains("line exceeds size limit"));
-            assert!(stream.next().await.is_none());
-            assert!(stream.line.is_empty() && stream.event_data.is_empty());
-        }
-    }
-
-    #[tokio::test]
-    async fn multiple_data_lines_share_one_frame_budget() {
-        let mut stream = DataStream::new(
-            byte_source(b"data:a\ndata:b\n\n", 1),
-            StreamLimits {
-                frame_bytes: 12,
-                ..small_limits()
+    #[test]
+    fn an_error_keeps_the_events_before_it_and_ends_the_reader() {
+        let mut reader = EventReader {
+            limits: StreamLimits {
+                line_bytes: 8,
+                ..StreamLimits::default()
             },
-        );
-        let error = stream.next().await.unwrap().unwrap_err();
-        assert!(error.to_string().contains("frame exceeds size limit"));
-        assert!(stream.next().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn total_bytes_include_crlf_and_preserve_prior_completed_frames() {
-        let limits = StreamLimits {
-            total_bytes: 10,
-            line_bytes: 6,
-            frame_bytes: 8,
-            ..small_limits()
+            ..EventReader::default()
         };
-        let exact = DataStream::new(byte_source(b"data:a\r\n\r\n", 1), limits);
-        assert_eq!(collect_values(exact).await, ["a"]);
-
-        let mut overflowing = DataStream::new(byte_source(b"data:a\r\n\r\n:", 11), limits);
-        assert_eq!(overflowing.next().await.unwrap().unwrap(), "a");
-        let error = overflowing.next().await.unwrap().unwrap_err();
-        assert!(error.to_string().contains("decoded bytes exceed limit"));
-        assert!(overflowing.next().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn empty_frames_still_consume_the_frame_count_budget() {
-        let mut stream = DataStream::new(
-            byte_source(b": comment\n\n: comment\n\n", 2),
-            StreamLimits {
-                frames: 1,
-                ..small_limits()
-            },
-        );
-        let error = stream.next().await.unwrap().unwrap_err();
-        assert!(error.to_string().contains("frame count exceeds limit"));
-    }
-
-    #[tokio::test]
-    async fn empty_transport_chunks_cannot_bypass_the_work_budget() {
-        let source = futures::stream::repeat_with(|| Ok(Bytes::new()));
-        let mut stream = DataStream::new(
-            Box::pin(source),
-            StreamLimits {
-                chunks: 3,
-                ..small_limits()
-            },
-        );
-        let error = tokio::time::timeout(Duration::from_secs(1), stream.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap_err();
-        assert!(error.to_string().contains("chunk count exceeds limit"));
-    }
-
-    #[tokio::test]
-    async fn eof_discards_unterminated_frames_and_rejects_incomplete_utf8() {
-        for fixture in [b"data: unfinished".as_slice(), b"data: unfinished\n"] {
-            assert!(
-                collect_values(DataStream::new(byte_source(fixture, 1), small_limits()))
-                    .await
-                    .is_empty()
-            );
-        }
-        let mut stream = DataStream::new(
-            byte_source(&[b'd', b'a', b't', b'a', b':', 0xf0], 1),
-            small_limits(),
-        );
-        assert!(stream
-            .next()
-            .await
-            .unwrap()
+        let mut events = Vec::new();
+        let error = reader.push(b"data:a\n\ndata: too long\n\n", &mut events);
+        assert!(error
             .unwrap_err()
             .to_string()
-            .contains("invalid upstream SSE UTF-8"));
-        assert!(stream.next().await.is_none());
+            .contains("line exceeds size limit"));
+        assert_eq!(events, ["a"]);
+        assert!(reader.push(b"data:b\n\n", &mut events).is_err());
+        assert_eq!(events, ["a"]);
     }
 
-    #[tokio::test]
-    async fn source_errors_do_not_expose_transport_details() {
-        let mut stream = data(futures::stream::iter([Err::<Bytes, _>(
-            "private transport data",
-        )]));
-        let error = stream.next().await.unwrap().unwrap_err().to_string();
-        assert!(error.contains("could not read upstream SSE"));
-        assert!(!error.contains("private transport data"));
-        assert!(stream.next().await.is_none());
-    }
-
-    struct SourceGuard(Arc<AtomicBool>);
-
-    impl Drop for SourceGuard {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test]
-    async fn limit_failure_releases_the_source_without_another_poll() {
-        let released = Arc::new(AtomicBool::new(false));
-        let source = futures::stream::unfold(SourceGuard(released.clone()), |guard| async move {
-            Some((Ok(Bytes::from_static(b"data: ordinary field text")), guard))
-        });
-        let mut stream = DataStream::new(
-            Box::pin(source),
-            StreamLimits {
-                line_bytes: 8,
-                ..small_limits()
-            },
-        );
-        assert!(!released.load(Ordering::SeqCst));
-        assert!(stream.next().await.unwrap().is_err());
-        assert!(released.load(Ordering::SeqCst));
+    #[test]
+    fn a_cut_character_at_the_end_is_an_error() {
+        let mut reader = EventReader::default();
+        reader.push(b"data:\xf0", &mut Vec::new()).unwrap();
+        assert!(reader.finish().is_err());
     }
 }

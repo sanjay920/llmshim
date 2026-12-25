@@ -41,8 +41,7 @@ mod redis_operation;
 mod responses_tools;
 #[cfg(feature = "transport")]
 pub mod router;
-#[cfg(feature = "transport")]
-mod sse;
+pub mod sse;
 mod stream_retention;
 pub mod streaming;
 pub mod toolcall;
