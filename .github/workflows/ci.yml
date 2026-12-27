@@ -101,6 +101,9 @@ jobs:
         # Without the network layer a provider with no source stops at its first draw, so this fails if any site
         # still reads the system.
         run: cargo test --locked -p llmshim --no-default-features --test unit_id_source
+      - name: One lookup gives the answer of the whole catalog
+        # Only this build reads the rows of one model instead of the resident snapshot.
+        run: cargo test --locked -p llmshim-catalog --no-default-features --lib
 
   test:
     name: tests (${{ matrix.name }})
