@@ -8,6 +8,7 @@ mod capabilities;
 mod handle;
 mod import_budget;
 mod merge;
+mod one_model;
 mod parse;
 mod reasoning_option;
 #[cfg(feature = "transport")]
@@ -46,7 +47,7 @@ pub fn global() -> Result<&'static CatalogHandle, &'static CatalogError> {
 /// Resolve against the current snapshot. The owned result remains valid across
 /// a concurrent refresh; `Catalog::resolve` offers a borrowed equivalent.
 pub fn resolve(id: &str) -> Option<Arc<ModelInfo>> {
-    global().ok()?.snapshot().resolve(id).cloned().map(Arc::new)
+    global().ok()?.resolve(id)
 }
 
 /// Like [`resolve`], but when `id` carries a known OpenRouter variant suffix
@@ -58,12 +59,7 @@ pub fn resolve(id: &str) -> Option<Arc<ModelInfo>> {
 /// capabilities. A caller building a wire request must keep the original,
 /// suffixed id; normalizing that would silently change what gets sent.
 pub fn lookup_id(id: &str) -> Option<Arc<ModelInfo>> {
-    global()
-        .ok()?
-        .snapshot()
-        .lookup_id(id)
-        .cloned()
-        .map(Arc::new)
+    global().ok()?.lookup_id(id)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -211,7 +207,12 @@ impl Catalog {
     }
 
     pub fn merge_builtins(&mut self) {
-        for m in builtin::all() {
+        self.merge_builtins_about(|_| true);
+    }
+
+    /// The verified rows of the models whose name `about` takes.
+    fn merge_builtins_about(&mut self, about: impl Fn(&str) -> bool) {
+        for m in builtin::all().filter(|m| about(m.name)) {
             let mut model = ModelInfo::new(m.provider, m.name);
             model.label = m.label.into();
             model.context_window_tokens = m.context_window_tokens;
@@ -226,10 +227,15 @@ impl Catalog {
         }
         // Verified launch-day metadata is separate from the unmodified
         // models.dev snapshot and does not expand curated discovery.
-        let entries: Value = serde_json::from_str(include_str!("../data/verified.json"))
-            .expect("validated builtin metadata");
-        for (id, value) in entries.as_object().expect("builtin metadata object") {
+        static VERIFIED: LazyLock<Value> = LazyLock::new(|| {
+            serde_json::from_str(include_str!("../data/verified.json"))
+                .expect("validated builtin metadata")
+        });
+        for (id, value) in VERIFIED.as_object().expect("builtin metadata object") {
             let (provider, name) = id.split_once('/').expect("qualified builtin id");
+            if !about(name) {
+                continue;
+            }
             self.merge_model(parse::model_from_value(
                 provider,
                 name,
