@@ -118,6 +118,10 @@ merging into it, so neither one builds a catalog no request asked for; the first
 read after a successful refresh sees the new layer, and a failed one leaves the
 snapshot pointer untouched.
 
+Without the `transport` feature a process is short: a host starts it for one
+request. There `resolve` and `lookup_id` read the rows of the asked model from
+the vendored text and fold nothing else. `snapshot()` still folds all of it.
+
 The TTL is 24 hours; errors serve the last snapshot indefinitely. An ETag is
 sent only when its sidecar hash matches a validated cache body. Cache files are
 atomically replaced under a process lock. Refresh HTTP has bounded size/time and

@@ -93,10 +93,9 @@ impl Plan {
     pub fn new(provider: &str, model: &str, wire: WireFormat, request: &Value) -> Result<Self> {
         let handle = crate::catalog::global()
             .map_err(|_| invalid("model catalog configuration is invalid"))?;
-        let snapshot = handle.snapshot();
         // `lookup_id` normalizes a known OpenRouter variant suffix (`:nitro`,
         // `:floor`, …) for this capability lookup only.
-        let caps = snapshot
+        let caps = handle
             .lookup_id(&format!("{provider}/{model}"))
             .map(|m| m.capabilities)
             .unwrap_or_default();

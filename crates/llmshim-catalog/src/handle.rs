@@ -3,7 +3,7 @@
 //! when someone asks, so no startup path and no fetch builds a catalog.
 use crate::{
     cache::{apply_overrides, CatalogOptions},
-    Catalog, CatalogError,
+    Catalog, CatalogError, ModelInfo,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -27,7 +27,7 @@ pub(crate) struct Inner {
     fold_lock: std::sync::Mutex<()>,
     /// A refresh's rows, staged rather than merged. Supersedes the cache file
     /// they were written to, which holds the same body.
-    pub(crate) remote: RwLock<Option<Vec<crate::ModelInfo>>>,
+    pub(crate) remote: RwLock<Option<Vec<ModelInfo>>>,
     #[cfg(feature = "transport")]
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     pub(crate) provider_layers: RwLock<BTreeMap<String, (Value, DateTime<Utc>)>>,
@@ -82,6 +82,35 @@ impl CatalogHandle {
         let catalog = Arc::new(self.fold());
         self.store(catalog.clone());
         catalog
+    }
+
+    /// [`Catalog::resolve`] in the resident view.
+    pub fn resolve(&self, id: &str) -> Option<Arc<ModelInfo>> {
+        self.view_of(id).resolve(id).cloned().map(Arc::new)
+    }
+
+    /// [`Catalog::lookup_id`] in the resident view.
+    pub fn lookup_id(&self, id: &str) -> Option<Arc<ModelInfo>> {
+        self.view_of(id).lookup_id(id).cloned().map(Arc::new)
+    }
+
+    /// A view that answers for `id`. Without the `transport` feature the process is a short one, so
+    /// a handle that has only the vendored rows reads the ones of this model and folds no snapshot.
+    fn view_of(&self, id: &str) -> Arc<Catalog> {
+        match self.built() {
+            Some(view) => view,
+            None if cfg!(not(feature = "transport")) && self.only_vendored() => {
+                Arc::new(Catalog::vendored_about(id))
+            }
+            None => self.snapshot(),
+        }
+    }
+
+    fn only_vendored(&self) -> bool {
+        let Inner { options, local, .. } = &*self.0;
+        (options.offline || options.cache_file.is_none())
+            && local.models.is_empty()
+            && local.aliases.is_empty()
     }
 
     /// Hold the fold lock. A caller that stages a layer does so under this lock,
